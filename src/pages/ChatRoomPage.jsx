@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 import { RoomHeader } from '../components/chat/RoomHeader';
@@ -11,11 +11,11 @@ import { Toast } from '../components/ui/Toast';
 import { Navbar } from '../components/layout/Navbar';
 import { useCountdown } from '../hooks/useCountdown';
 import { useRoom } from '../hooks/useRoom';
-import { useSocket } from '../hooks/useSocket';
 import { useToast } from '../hooks/useToast';
 import {
-  addMessage,
   leaveRoom,
+  sendMessage,
+  sendTypingStatus,
   updateRoomSettings,
 } from '../services/roomService';
 import { buildInviteUrl, copyTextToClipboard } from '../utils/format';
@@ -23,14 +23,23 @@ import { buildInviteUrl, copyTextToClipboard } from '../utils/format';
 export function ChatRoomPage() {
   const { roomId } = useParams();
   const navigate = useNavigate();
-  const { room, membership, loading } = useRoom(roomId);
+  const {
+    room,
+    setRoom,
+    membership,
+    loading,
+    notFound,
+    isMember,
+    connectionStatus,
+    refresh,
+  } = useRoom(roomId);
   const { toast, showToast, dismissToast } = useToast();
 
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [leaveDialogOpen, setLeaveDialogOpen] = useState(false);
-  const [mockTypingUsers, setMockTypingUsers] = useState([]);
+  const typingThrottleRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return undefined;
@@ -43,43 +52,18 @@ export function ChatRoomPage() {
   }, []);
 
   const { remainingMs, isExpired, isLow } = useCountdown(room?.expiresAt);
-  const { connectionStatus, emitTyping } = useSocket(
-    room?.id,
-    membership?.username || ''
-  );
-
-  // Subtle mock typing indicator strictly when previewing rooms with mock participants
-  useEffect(() => {
-    if (!room || isExpired || connectionStatus === 'connected') {
-      setMockTypingUsers([]);
-      return undefined;
-    }
-
-    const mockPeers = (room.participants || []).filter(
-      (p) => p.isMock && p.isOnline && p.id !== membership?.participantId
-    );
-    if (mockPeers.length === 0) {
-      setMockTypingUsers([]);
-      return undefined;
-    }
-
-    let timeoutId;
-    const cycle = () => {
-      const peer = mockPeers[Math.floor(Math.random() * mockPeers.length)];
-      setMockTypingUsers([peer.username]);
-      timeoutId = window.setTimeout(() => {
-        setMockTypingUsers([]);
-        timeoutId = window.setTimeout(cycle, 6500);
-      }, 2800);
-    };
-
-    timeoutId = window.setTimeout(cycle, 2200);
-    return () => window.clearTimeout(timeoutId);
-  }, [room?.id, room?.participants?.length, isExpired, connectionStatus, membership?.participantId]);
 
   const onlineCount = useMemo(
     () => (room?.participants || []).filter((p) => p.isOnline).length,
     [room?.participants]
+  );
+
+  const typingUsers = useMemo(
+    () =>
+      (room?.participants || [])
+        .filter((p) => p.isTyping && p.id !== membership?.participantId)
+        .map((p) => p.username),
+    [room?.participants, membership?.participantId]
   );
 
   const isOwner = Boolean(
@@ -93,27 +77,90 @@ export function ChatRoomPage() {
     return ok;
   };
 
-  const handleSendMessage = ({ text, attachment }) => {
+  const handleTyping = useCallback(
+    (isTyping) => {
+      if (!room || isExpired) return;
+      const now = Date.now();
+      if (isTyping && now - typingThrottleRef.current < 1800) {
+        return;
+      }
+      typingThrottleRef.current = isTyping ? now : 0;
+      sendTypingStatus(room.id, isTyping);
+    },
+    [room?.id, isExpired]
+  );
+
+  const handleSendMessage = async ({ text, attachment }) => {
     if (!room || !membership || isExpired) return;
-    addMessage(room.id, {
+
+    const tempId = `temp_${Date.now()}`;
+    const optimisticMsg = {
+      id: tempId,
+      type: 'user',
       senderId: membership.participantId,
       senderName: membership.username,
       senderIsOwner: isOwner,
       text,
       attachment,
+      createdAt: Date.now(),
+      expiresAt: null,
+    };
+
+    setRoom((prev) =>
+      prev ? { ...prev, messages: [...(prev.messages || []), optimisticMsg] } : prev
+    );
+
+    const result = await sendMessage(room.id, { text, attachment });
+    if (!result.ok) {
+      setRoom((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: (prev.messages || []).filter((m) => m.id !== tempId),
+            }
+          : prev
+      );
+      showToast(result.error || 'Could not send message');
+      return;
+    }
+
+    setRoom((prev) => {
+      if (!prev) return prev;
+      const existing = prev.messages || [];
+      const alreadyHasReal = existing.some((m) => m.id === result.message.id);
+      if (alreadyHasReal) {
+        return {
+          ...prev,
+          messages: existing.filter((m) => m.id !== tempId),
+        };
+      }
+      return {
+        ...prev,
+        messages: existing.map((m) => (m.id === tempId ? result.message : m)),
+      };
     });
+    refresh({ silent: true });
   };
 
-  const handleToggleLock = () => {
+  const handleToggleLock = async () => {
     if (!room || !isOwner) return;
     const nextLocked = !room.isLocked;
-    updateRoomSettings(room.id, { isLocked: nextLocked }, membership?.username || 'Owner');
+    const result = await updateRoomSettings(
+      room.id,
+      { isLocked: nextLocked },
+      membership?.username || 'Owner'
+    );
+    if (!result.ok) {
+      showToast(result.error || 'Could not update lock state');
+      return;
+    }
+    setRoom(result.room);
     showToast(nextLocked ? 'Room locked' : 'Room unlocked');
   };
 
-  const handleConfirmLeave = () => {
+  const handleConfirmLeave = async () => {
     if (room && membership) {
-      leaveRoom(room.id, membership.participantId, membership.username);
+      await leaveRoom(room.id, membership.participantId, membership.username);
     }
     setLeaveDialogOpen(false);
     navigate('/');
@@ -123,12 +170,12 @@ export function ChatRoomPage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-white">
         <Loader2 className="h-5 w-5 animate-spin text-zinc-400" />
-        <p className="mt-3 text-xs text-zinc-500">Loading room…</p>
+        <p className="mt-3 text-xs text-zinc-500">Connecting to room…</p>
       </div>
     );
   }
 
-  if (!room) {
+  if (notFound || !room) {
     return (
       <div className="flex min-h-screen flex-col bg-white">
         <Navbar />
@@ -140,8 +187,7 @@ export function ChatRoomPage() {
             Room not found
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-zinc-500">
-            This room may have expired, been destroyed, or only exists in another
-            browser while running in local preview mode.
+            This room may have expired or been destroyed by its owner.
           </p>
           <div className="mt-6 flex items-center gap-3">
             <Button variant="secondary" size="sm" onClick={() => navigate('/join')}>
@@ -156,7 +202,7 @@ export function ChatRoomPage() {
     );
   }
 
-  if (!membership) {
+  if (!membership || !isMember) {
     return (
       <div className="flex min-h-screen flex-col bg-white">
         <Navbar />
@@ -200,12 +246,18 @@ export function ChatRoomPage() {
         </div>
       )}
 
+      {connectionStatus === 'error' && (
+        <div className="flex items-center justify-center gap-2 border-b border-zinc-200 bg-zinc-50 px-4 py-1.5 text-[11px] font-medium text-zinc-600">
+          Reconnecting to live room…
+        </div>
+      )}
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main className="flex min-w-0 flex-1 flex-col bg-white">
           <MessageList
             messages={room.messages}
             currentUserId={membership.participantId}
-            typingUsers={mockTypingUsers}
+            typingUsers={typingUsers}
           />
           <Composer
             disabled={isExpired}
@@ -215,14 +267,14 @@ export function ChatRoomPage() {
                 : `Message ${room.name}…`
             }
             onSend={handleSendMessage}
-            onTyping={emitTyping}
+            onTyping={handleTyping}
           />
         </main>
 
         <ParticipantSidebar
           room={room}
           currentUserId={membership.participantId}
-          typingUsers={mockTypingUsers}
+          typingUsers={typingUsers}
           remainingMs={remainingMs}
           isExpired={isExpired}
           connectionStatus={connectionStatus}
@@ -239,7 +291,7 @@ export function ChatRoomPage() {
         title="Leave this room?"
         description={
           isOwner
-            ? 'You are the room owner. Leaving removes your active session, though you can rejoin via the link before the room expires.'
+            ? 'You are the room owner. Leaving marks you offline, and you can rejoin via the link before the room expires.'
             : 'You will be disconnected from this temporary conversation. You can rejoin with the invitation link while the room is active.'
         }
         confirmLabel="Leave room"

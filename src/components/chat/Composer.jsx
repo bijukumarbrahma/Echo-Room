@@ -178,7 +178,7 @@ export function Composer({ disabled = false, placeholder = 'Write a message…',
 
         <div className="mt-1.5 flex items-center justify-between px-1 text-[11px] text-zinc-400">
           <span>Enter to send · Shift + Enter for new line</span>
-          <span className="hidden sm:inline">Max attachment 5 MB</span>
+          <span className="hidden sm:inline">Max attachment 2 MB</span>
         </div>
       </div>
     </div>

@@ -57,7 +57,7 @@ export function ParticipantSidebar({
       </div>
 
       <div className="minimal-scroll flex-1 overflow-y-auto px-3 py-3">
-        {/* Connection transparency notice */}
+        {/* Connection status notice */}
         <div className="mb-4 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#111111]">
             <span
@@ -65,12 +65,16 @@ export function ParticipantSidebar({
                 connectionStatus === 'connected' ? 'bg-[#8B5CF6]' : 'bg-zinc-400'
               }`}
             />
-            {connectionStatus === 'connected' ? 'Live socket connected' : 'Local preview mode'}
+            {connectionStatus === 'connected'
+              ? 'Live room connected'
+              : connectionStatus === 'error'
+              ? 'Reconnecting…'
+              : 'Connecting…'}
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
             {connectionStatus === 'connected'
-              ? 'Synced in real time via Socket.IO.'
-              : 'No backend server attached. Data is stored temporarily in this browser.'}
+              ? 'Share the invite link so anyone can join and reply from any device.'
+              : 'Checking connection to the live room server.'}
           </p>
         </div>
 

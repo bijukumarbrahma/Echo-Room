@@ -36,7 +36,9 @@ import { validateRoomName } from '../utils/validation';
 export function RoomSettingsPage() {
   const { roomId } = useParams();
   const navigate = useNavigate();
-  const { room, membership, loading } = useRoom(roomId);
+  const { room, setRoom, membership, loading, notFound } = useRoom(roomId, {
+    poll: false,
+  });
   const { toast, showToast, dismissToast } = useToast();
   const { remainingMs, isExpired } = useCountdown(room?.expiresAt);
 
@@ -60,10 +62,19 @@ export function RoomSettingsPage() {
     setIsLocked(Boolean(room.isLocked));
     setAllowNewParticipants(room.allowNewParticipants !== false);
     setMessageExpirationMinutes(Number(room.messageExpirationMinutes || 0));
-  }, [room?.id, room?.name, room?.durationMinutes, room?.isLocked, room?.allowNewParticipants, room?.messageExpirationMinutes]);
+  }, [
+    room?.id,
+    room?.name,
+    room?.durationMinutes,
+    room?.isLocked,
+    room?.allowNewParticipants,
+    room?.messageExpirationMinutes,
+  ]);
 
   const isOwner = Boolean(
-    membership && room && (membership.isOwner || room.ownerId === membership.participantId)
+    membership?.ownerToken &&
+      room &&
+      (membership.isOwner || room.ownerId === membership.participantId)
   );
 
   const handleCopyInvite = async () => {
@@ -76,7 +87,7 @@ export function RoomSettingsPage() {
     }
   };
 
-  const handleSave = (event) => {
+  const handleSave = async (event) => {
     event.preventDefault();
     if (!room || !isOwner) return;
 
@@ -89,33 +100,43 @@ export function RoomSettingsPage() {
     setNameError('');
     setSaving(true);
 
-    window.setTimeout(() => {
-      updateRoomSettings(
-        room.id,
-        {
-          name,
-          isLocked,
-          allowNewParticipants,
-          messageExpirationMinutes: Number(messageExpirationMinutes),
-          ...(resetExpiry ? { durationMinutes: Number(durationMinutes) } : {}),
-        },
-        membership?.username || 'Room owner'
-      );
-      setResetExpiry(false);
-      setSaving(false);
-      showToast('Room settings saved');
-    }, 220);
+    const result = await updateRoomSettings(
+      room.id,
+      {
+        name,
+        isLocked,
+        allowNewParticipants,
+        messageExpirationMinutes: Number(messageExpirationMinutes),
+        ...(resetExpiry ? { durationMinutes: Number(durationMinutes) } : {}),
+      },
+      membership?.username || 'Room owner'
+    );
+
+    setSaving(false);
+
+    if (!result.ok) {
+      showToast(result.error || 'Could not save settings');
+      return;
+    }
+
+    setRoom(result.room);
+    setResetExpiry(false);
+    showToast('Room settings saved');
   };
 
-  const handleDestroy = () => {
+  const handleDestroy = async () => {
     if (!room || !isOwner) return;
     setDestroying(true);
-    window.setTimeout(() => {
-      destroyRoom(room.id);
-      setDestroying(false);
-      setDestroyOpen(false);
-      navigate('/');
-    }, 250);
+    const result = await destroyRoom(room.id);
+    setDestroying(false);
+
+    if (!result.ok) {
+      showToast(result.error || 'Could not destroy room');
+      return;
+    }
+
+    setDestroyOpen(false);
+    navigate('/');
   };
 
   if (loading) {
@@ -126,7 +147,7 @@ export function RoomSettingsPage() {
     );
   }
 
-  if (!room) {
+  if (notFound || !room) {
     return (
       <div className="flex min-h-screen flex-col bg-white">
         <Navbar />
@@ -203,7 +224,7 @@ export function RoomSettingsPage() {
         {!isOwner && (
           <div className="mb-6 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-xs leading-relaxed text-zinc-600">
             Only the room creator can modify settings or destroy this room. Create your
-            own room to test full owner controls.
+            own room to manage owner controls.
           </div>
         )}
 
@@ -321,14 +342,14 @@ export function RoomSettingsPage() {
           )}
         </form>
 
-        {/* Danger zone (strictly monochrome #111111 / grey) */}
+        {/* Danger zone */}
         <section className="mt-10 rounded-xl border border-zinc-300 bg-zinc-50/60 p-5 sm:p-6">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-semibold text-[#111111]">Destroy room</h2>
               <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                Permanently deletes this room, participant list, and all messages from
-                storage. This action cannot be undone.
+                Permanently deletes this room, participant list, and all messages for
+                everyone. This action cannot be undone.
               </p>
             </div>
             <Button
@@ -348,7 +369,7 @@ export function RoomSettingsPage() {
       <ConfirmDialog
         open={destroyOpen}
         title="Destroy this room permanently?"
-        description={`All messages and metadata for "${room.name}" (${room.id}) will be erased immediately. Invitation links will stop working.`}
+        description={`All messages and metadata for "${room.name}" (${room.id}) will be erased immediately for everyone. Invitation links will stop working.`}
         confirmLabel="Yes, destroy room"
         cancelLabel="Keep room"
         destructive

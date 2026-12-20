@@ -9,7 +9,7 @@ export function Footer() {
         <div className="flex flex-col gap-1.5">
           <Logo size="sm" />
           <p className="text-xs text-zinc-500">
-            Anonymous, temporary chat rooms. Local preview mode active.
+            Anonymous, temporary chat rooms across any device.
           </p>
         </div>
 

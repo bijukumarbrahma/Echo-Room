@@ -34,7 +34,7 @@ export function validatePassword(password) {
 export function validateAttachment(file) {
   if (!file) return 'No file selected.';
   if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
-    return 'File exceeds the 5 MB preview limit.';
+    return 'File exceeds the 2 MB upload limit.';
   }
   return '';
 }

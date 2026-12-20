@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Shuffle,
   Users,
@@ -17,7 +18,6 @@ import { Input } from '../components/ui/Input';
 import {
   getRoomPreview,
   listActiveRooms,
-  subscribeToRooms,
   validateAndJoinRoom,
 } from '../services/roomService';
 import { extractRoomId, formatRelativeExpiry } from '../utils/format';
@@ -36,7 +36,9 @@ export function JoinRoomPage() {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [activeRooms, setActiveRooms] = useState(() => listActiveRooms());
+  const [preview, setPreview] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [activeRooms, setActiveRooms] = useState([]);
 
   useEffect(() => {
     if (paramRoomId) {
@@ -44,17 +46,44 @@ export function JoinRoomPage() {
     }
   }, [paramRoomId]);
 
-  useEffect(() => subscribeToRooms(() => setActiveRooms(listActiveRooms())), []);
+  useEffect(() => {
+    let mounted = true;
+    listActiveRooms().then((rooms) => {
+      if (mounted) setActiveRooms(rooms);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const parsedRoomId = useMemo(() => extractRoomId(roomInput), [roomInput]);
-  const preview = useMemo(
-    () => (parsedRoomId.length >= 4 ? getRoomPreview(parsedRoomId) : null),
-    [parsedRoomId, activeRooms]
-  );
+
+  useEffect(() => {
+    if (parsedRoomId.length < 4) {
+      setPreview(null);
+      setPreviewLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setPreviewLoading(true);
+    const timer = window.setTimeout(async () => {
+      const result = await getRoomPreview(parsedRoomId);
+      if (!cancelled) {
+        setPreview(result);
+        setPreviewLoading(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [parsedRoomId]);
 
   const needsPassword = Boolean(preview?.hasPassword && !preview?.isReturningMember);
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError('');
 
@@ -75,26 +104,24 @@ export function JoinRoomPage() {
     setErrors({});
     setSubmitting(true);
 
-    window.setTimeout(() => {
-      const result = validateAndJoinRoom({
-        roomId: parsedRoomId,
-        username,
-        password,
-      });
+    const result = await validateAndJoinRoom({
+      roomId: parsedRoomId,
+      username,
+      password,
+    });
 
-      setSubmitting(false);
+    setSubmitting(false);
 
-      if (!result.ok) {
-        if (result.needsPassword) {
-          setErrors((prev) => ({ ...prev, password: result.error }));
-        } else {
-          setFormError(result.error);
-        }
-        return;
+    if (!result.ok) {
+      if (result.needsPassword) {
+        setErrors((prev) => ({ ...prev, password: result.error }));
+      } else {
+        setFormError(result.error);
       }
+      return;
+    }
 
-      navigate(`/room/${result.room.id}`);
-    }, 240);
+    navigate(`/room/${result.room.id}`);
   };
 
   return (
@@ -114,7 +141,7 @@ export function JoinRoomPage() {
           Join a room
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-zinc-500">
-          Paste a room ID or full invitation link and pick a temporary username.
+          Paste a room ID or invitation link from a friend and pick a temporary username.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
@@ -134,6 +161,13 @@ export function JoinRoomPage() {
           />
 
           {/* Live room preview indicator */}
+          {previewLoading && parsedRoomId.length >= 4 && !preview && (
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50/80 px-3.5 py-2.5 text-xs text-zinc-500">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+              Checking room…
+            </div>
+          )}
+
           {preview && (
             <div className="animate-fade-in flex items-center justify-between gap-3 rounded-xl border border-zinc-200 bg-zinc-50/80 px-3.5 py-2.5">
               <div className="min-w-0">
@@ -141,7 +175,7 @@ export function JoinRoomPage() {
                   <span className="truncate text-xs font-semibold text-[#111111]">
                     {preview.name}
                   </span>
-                  {preview.isSample && <Badge variant="violet">Demo</Badge>}
+                  {preview.isSample && <Badge variant="violet">Live</Badge>}
                   {preview.isLocked && <Badge variant="dark">Locked</Badge>}
                 </div>
                 <p className="mt-0.5 text-[11px] text-zinc-500">
@@ -236,23 +270,18 @@ export function JoinRoomPage() {
           </div>
         </form>
 
-        <p className="mt-5 text-center text-xs leading-relaxed text-zinc-400">
-          Local preview mode: rooms created in one browser are not yet shared across
-          other devices until a backend server is connected.
-        </p>
-
-        {/* Active local rooms */}
+        {/* Public shared live room */}
         {activeRooms.length > 0 && (
           <section className="mt-10 border-t border-zinc-200/80 pt-7">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Available in this browser
+                Open live room
               </h2>
-              <span className="text-[11px] text-zinc-400">Local preview</span>
+              <span className="text-[11px] text-zinc-400">Shared across devices</span>
             </div>
 
             <div className="divide-y divide-zinc-200/80 rounded-xl border border-zinc-200">
-              {activeRooms.slice(0, 5).map((item) => {
+              {activeRooms.map((item) => {
                 const selected = parsedRoomId === item.id;
                 return (
                   <button
@@ -273,7 +302,7 @@ export function JoinRoomPage() {
                         <span className="truncate text-sm font-medium text-[#111111]">
                           {item.name}
                         </span>
-                        {item.isSample && <Badge variant="violet">Demo</Badge>}
+                        <Badge variant="violet">Live</Badge>
                         {item.hasPassword && <Lock className="h-3 w-3 text-zinc-400" />}
                         {item.isLocked && <Badge variant="outline">Locked</Badge>}
                       </div>

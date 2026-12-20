@@ -39,6 +39,7 @@ export function CreateRoomPage() {
   const [showPassword, setShowPassword] = useState(false);
 
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [createdRoom, setCreatedRoom] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -48,8 +49,9 @@ export function CreateRoomPage() {
     setErrors((prev) => ({ ...prev, username: '' }));
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    setSubmitError('');
 
     const nextErrors = {
       roomName: validateRoomName(roomName),
@@ -65,8 +67,8 @@ export function CreateRoomPage() {
     setErrors({});
     setSubmitting(true);
 
-    window.setTimeout(() => {
-      const room = createRoom({
+    try {
+      const room = await createRoom({
         name: roomName,
         username,
         durationMinutes,
@@ -74,8 +76,11 @@ export function CreateRoomPage() {
         password,
       });
       setCreatedRoom(room);
+    } catch (err) {
+      setSubmitError(err?.message || 'Could not create room. Please try again.');
+    } finally {
       setSubmitting(false);
-    }, 260);
+    }
   };
 
   const inviteUrl = createdRoom ? buildInviteUrl(createdRoom.id) : '';
@@ -112,8 +117,8 @@ export function CreateRoomPage() {
               Create a room
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-zinc-500">
-              Configure a temporary space. It expires automatically and leaves no account
-              trail.
+              Configure a live, temporary space. Share the generated link so anyone can
+              join from any phone or browser.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
@@ -217,6 +222,15 @@ export function CreateRoomPage() {
                 }
               />
 
+              {submitError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[#111111] bg-zinc-50 px-3.5 py-2.5 text-xs font-medium text-[#111111]"
+                >
+                  {submitError}
+                </div>
+              )}
+
               <div className="pt-2">
                 <Button type="submit" size="lg" loading={submitting} className="w-full">
                   Create Room
@@ -224,10 +238,6 @@ export function CreateRoomPage() {
                 </Button>
               </div>
             </form>
-
-            <p className="mt-5 text-center text-xs text-zinc-400">
-              Preview mode: room data is saved temporarily in this browser’s localStorage.
-            </p>
           </div>
         ) : (
           <div className="animate-fade-in">
@@ -236,10 +246,10 @@ export function CreateRoomPage() {
             </div>
 
             <h1 className="text-2xl font-semibold tracking-tight text-[#111111]">
-              Your room is ready
+              Your room is live
             </h1>
             <p className="mt-2 text-sm text-zinc-500">
-              Share this invitation link with anyone you want to invite to{' '}
+              Send this link to your friends on any device to join{' '}
               <span className="font-medium text-[#111111]">{createdRoom.name}</span>.
             </p>
 

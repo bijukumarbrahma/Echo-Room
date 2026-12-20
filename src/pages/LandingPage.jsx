@@ -70,12 +70,12 @@ export function LandingPage() {
           </div>
 
           <p className="mt-5 text-xs text-zinc-400">
-            Want to explore first?{' '}
+            Want to test right away?{' '}
             <Link
               to={`/join/${SAMPLE_ROOM_ID}`}
               className="font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-[#111111] hover:decoration-[#8B5CF6]"
             >
-              Open the demo room
+              Open the live community room
             </Link>
           </p>
         </section>

@@ -21,7 +21,7 @@ export const MESSAGE_EXPIRATION_OPTIONS = [
   { value: 360, label: '6 hours', shortLabel: '6h' },
 ];
 
-export const MAX_ATTACHMENT_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB client-side preview limit
+export const MAX_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB upload limit
 
 export const ALIAS_ADJECTIVES = [
   'Quiet',
