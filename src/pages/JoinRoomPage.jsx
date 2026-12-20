@@ -49,10 +49,10 @@ export function JoinRoomPage() {
   const parsedRoomId = useMemo(() => extractRoomId(roomInput), [roomInput]);
   const preview = useMemo(
     () => (parsedRoomId.length >= 4 ? getRoomPreview(parsedRoomId) : null),
-    [parsedRoomId]
+    [parsedRoomId, activeRooms]
   );
 
-  const needsPassword = Boolean(preview?.hasPassword);
+  const needsPassword = Boolean(preview?.hasPassword && !preview?.isReturningMember);
 
   const handleSubmit = (event) => {
     event.preventDefault();
@@ -149,11 +149,14 @@ export function JoinRoomPage() {
                   {formatRelativeExpiry(preview.expiresAt)}
                 </p>
               </div>
-              {preview.hasPassword && (
+              {preview.hasPassword && !preview.isReturningMember && (
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600">
                   <Lock className="h-3 w-3" />
                   Protected
                 </span>
+              )}
+              {preview.isReturningMember && (
+                <Badge variant="violet">Returning</Badge>
               )}
             </div>
           )}
@@ -232,6 +235,11 @@ export function JoinRoomPage() {
             </Button>
           </div>
         </form>
+
+        <p className="mt-5 text-center text-xs leading-relaxed text-zinc-400">
+          Local preview mode: rooms created in one browser are not yet shared across
+          other devices until a backend server is connected.
+        </p>
 
         {/* Active local rooms */}
         {activeRooms.length > 0 && (

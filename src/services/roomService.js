@@ -4,6 +4,10 @@ import { readStorage, removeStorage, writeStorage } from '../utils/storage';
 
 const ROOMS_CHANGED_EVENT = 'echoroom:rooms-changed';
 
+function normalizeRoomId(roomId = '') {
+  return String(roomId).toLowerCase().trim();
+}
+
 function notifyRoomsChanged() {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(ROOMS_CHANGED_EVENT));
@@ -188,8 +192,11 @@ function loadRawRooms() {
 }
 
 function saveRawRooms(rooms) {
-  writeStorage(STORAGE_KEYS.rooms, rooms);
-  notifyRoomsChanged();
+  const ok = writeStorage(STORAGE_KEYS.rooms, rooms);
+  if (ok) {
+    notifyRoomsChanged();
+  }
+  return ok;
 }
 
 export function getSession() {
@@ -210,20 +217,35 @@ export function ensureSession() {
 }
 
 export function getRoomMembership(roomId) {
+  const normalizedId = normalizeRoomId(roomId);
+  if (!normalizedId) return null;
   const session = ensureSession();
-  return session.memberships[roomId] || null;
+  return session.memberships[normalizedId] || null;
 }
 
 export function setRoomMembership(roomId, membership) {
+  const normalizedId = normalizeRoomId(roomId);
+  if (!normalizedId) return;
   const session = ensureSession();
-  session.memberships[roomId] = membership;
+  session.memberships[normalizedId] = membership;
   writeStorage(STORAGE_KEYS.session, session);
 }
 
 export function clearRoomMembership(roomId) {
+  const normalizedId = normalizeRoomId(roomId);
+  if (!normalizedId) return;
   const session = ensureSession();
-  delete session.memberships[roomId];
+  delete session.memberships[normalizedId];
   writeStorage(STORAGE_KEYS.session, session);
+}
+
+export function isExistingParticipant(roomId) {
+  const normalizedId = normalizeRoomId(roomId);
+  if (!normalizedId) return false;
+  const room = getRoomById(normalizedId);
+  if (!room) return false;
+  const session = ensureSession();
+  return (room.participants || []).some((p) => p.id === session.userId);
 }
 
 /**
@@ -247,18 +269,24 @@ export function listActiveRooms() {
 }
 
 export function getRoomById(roomId) {
-  if (!roomId) return null;
+  const normalizedId = normalizeRoomId(roomId);
+  if (!normalizedId) return null;
   const rooms = loadRawRooms();
-  return rooms[roomId.toLowerCase()] || null;
+  return rooms[normalizedId] || null;
 }
 
 export function getRoomPreview(roomId) {
   const room = getRoomById(roomId);
   if (!room) return null;
+  const session = ensureSession();
+  const isReturningMember = (room.participants || []).some(
+    (p) => p.id === session.userId
+  );
   return {
     id: room.id,
     name: room.name,
     hasPassword: Boolean(room.hasPassword),
+    isReturningMember,
     isLocked: Boolean(room.isLocked),
     allowNewParticipants: room.allowNewParticipants !== false,
     participantCount: room.participants.filter((p) => p.isOnline).length,
@@ -416,7 +444,13 @@ export function validateAndJoinRoom({ roomId, username, password = '' }) {
     messages: systemNotice ? [...room.messages, systemNotice] : room.messages,
   };
 
-  saveRawRooms(rooms);
+  const saved = saveRawRooms(rooms);
+  if (!saved) {
+    return {
+      ok: false,
+      error: 'Unable to save room session in this browser (storage may be full or blocked).',
+    };
+  }
 
   setRoomMembership(normalizedId, {
     participantId: session.userId,
@@ -429,8 +463,9 @@ export function validateAndJoinRoom({ roomId, username, password = '' }) {
 }
 
 export function addMessage(roomId, { senderId, senderName, senderIsOwner, text, attachment = null }) {
+  const normalizedId = normalizeRoomId(roomId);
   const rooms = loadRawRooms();
-  const room = rooms[roomId];
+  const room = rooms[normalizedId];
   if (!room) return null;
 
   const now = Date.now();
@@ -447,7 +482,7 @@ export function addMessage(roomId, { senderId, senderName, senderIsOwner, text, 
     expiresAt: msgExpiryMinutes > 0 ? now + msgExpiryMinutes * 60 * 1000 : null,
   };
 
-  rooms[roomId] = {
+  rooms[normalizedId] = {
     ...room,
     messages: [...room.messages, message],
   };
@@ -457,8 +492,9 @@ export function addMessage(roomId, { senderId, senderName, senderIsOwner, text, 
 }
 
 export function addSystemMessage(roomId, text) {
+  const normalizedId = normalizeRoomId(roomId);
   const rooms = loadRawRooms();
-  const room = rooms[roomId];
+  const room = rooms[normalizedId];
   if (!room) return null;
 
   const message = {
@@ -468,7 +504,7 @@ export function addSystemMessage(roomId, text) {
     createdAt: Date.now(),
   };
 
-  rooms[roomId] = {
+  rooms[normalizedId] = {
     ...room,
     messages: [...room.messages, message],
   };
@@ -477,8 +513,9 @@ export function addSystemMessage(roomId, text) {
 }
 
 export function updateRoomSettings(roomId, updates, actorName = 'Room owner') {
+  const normalizedId = normalizeRoomId(roomId);
   const rooms = loadRawRooms();
-  const room = rooms[roomId];
+  const room = rooms[normalizedId];
   if (!room) return null;
 
   const now = Date.now();
@@ -549,22 +586,23 @@ export function updateRoomSettings(roomId, updates, actorName = 'Room owner') {
     ];
   }
 
-  rooms[roomId] = next;
+  rooms[normalizedId] = next;
   saveRawRooms(rooms);
   return next;
 }
 
 export function leaveRoom(roomId, participantId, username) {
+  const normalizedId = normalizeRoomId(roomId);
   const rooms = loadRawRooms();
-  const room = rooms[roomId];
-  clearRoomMembership(roomId);
+  const room = rooms[normalizedId];
+  clearRoomMembership(normalizedId);
   if (!room) return;
 
   const updatedParticipants = room.participants.filter(
     (p) => p.id !== participantId || p.isOwner
   ).map((p) => (p.id === participantId ? { ...p, isOnline: false } : p));
 
-  rooms[roomId] = {
+  rooms[normalizedId] = {
     ...room,
     participants: updatedParticipants,
     messages: [
@@ -582,10 +620,11 @@ export function leaveRoom(roomId, participantId, username) {
 }
 
 export function destroyRoom(roomId) {
+  const normalizedId = normalizeRoomId(roomId);
   const rooms = loadRawRooms();
-  delete rooms[roomId];
+  delete rooms[normalizedId];
   saveRawRooms(rooms);
-  clearRoomMembership(roomId);
+  clearRoomMembership(normalizedId);
 }
 
 export function purgeAllLocalData() {

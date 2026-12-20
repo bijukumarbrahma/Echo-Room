@@ -131,7 +131,7 @@ export function RoomHeader({
           type="button"
           onClick={onLeaveClick}
           className="inline-flex h-8.5 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:border-[#111111] hover:bg-[#111111] hover:text-white"
-          aria-label="Leave room"
+          aria-label="Leave"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">Leave</span>
